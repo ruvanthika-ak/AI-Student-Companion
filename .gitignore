@@ -1,0 +1,3 @@
+backend/config.properties
+*.class
+.vs/
