@@ -61,6 +61,31 @@
     <button id="generate-btn">Generate AI Response</button>
     <div id="ai-output">Your AI response will appear here...</div>
 </section>
+<section class="activity-section">
+    <div class="activity-header">
+        <h2>Study Activity</h2>
+        <span id="streak-badge" class="streak-badge">0 day streak</span>
+    </div>
+    <div id="activity-heatmap" class="activity-heatmap"></div>
+    <div class="heatmap-legend">
+        <span>Less</span>
+        <span class="heat-box level-0"></span>
+        <span class="heat-box level-1"></span>
+        <span class="heat-box level-2"></span>
+        <span class="heat-box level-3"></span>
+        <span class="heat-box level-4"></span>
+        <span>More</span>
+    </div>
+</section>
+<section id="history-section">
+        <div class="history-header">
+            <h2>Recent Learning History</h2>
+            <button id="refresh-history-btn" type="button">Refresh History</button>
+        </div>
+        <div id="history-list">
+            <p class="empty-history">Loading saved study sessions...</p>
+        </div>
+    </section>
 <footer id="about">
     <p>AI Student Companion - Built with HTML, CSS, JavaScript, Java &amp; MySQL.</p>
 </footer>
