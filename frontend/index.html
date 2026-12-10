@@ -21,6 +21,34 @@
     <p>Understand tough subjects, summarize notes, practice java question and improve your resume in one place.</p>
     <a href="#features">Explore ToolS </a>
 </section>
+<section class="auth-section">
+    <!-- Logged-out state: Login / Sign Up form -->
+    <div id="auth-box" class="auth-box">
+        <div class="auth-tabs">
+            <button type="button" id="tab-login" class="auth-tab active">Student Login</button>
+            <button type="button" id="tab-signup" class="auth-tab">Create Account</button>
+        </div>
+        <form id="auth-form" class="auth-form">
+            <input type="text" id="auth-name" placeholder="Full Name (e.g. Priya)" style="display: none;">
+            <input type="email" id="auth-email" placeholder="Email Address" required>
+            <input type="password" id="auth-password" placeholder="Password (min 4 characters)" required>
+            <button type="submit" id="auth-submit-btn" class="primary-btn">Login</button>
+        </form>
+        <p id="auth-message" class="auth-message"></p>
+    </div>
+
+    <!-- Logged-in state: Student Profile Bar -->
+    <div id="profile-bar" class="profile-bar" style="display: none;">
+        <div class="profile-info">
+            <span id="profile-avatar" class="profile-avatar">S</span>
+            <div>
+                <h3 id="profile-name">Student Name</h3>
+                <p id="profile-email">student@example.com</p>
+            </div>
+        </div>
+        <button type="button" id="logout-btn" class="logout-btn">Logout</button>
+    </div>
+</section>
 <section id="features">
     <h2>Explore Our AI Tools </h2>
     <div class="feature-card">

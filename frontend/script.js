@@ -1,3 +1,11 @@
+function getCurrentUser() {
+    try {
+        return JSON.parse(localStorage.getItem("studentUser")) || null;
+    } catch {
+        return null;
+    }
+}
+
 const workspace = document.getElementById("workspace");
 const toolTitle = document.getElementById("tool-title");
 const toolDesc = document.getElementById("tool-desc");
@@ -30,28 +38,35 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
 
     aiOutput.innerText = "Thinking... Please wait.";
 
+    const user = getCurrentUser();
+    const userId = user ? String(user.id) : "";
+
     try {
         const response = await fetch("http://localhost:8080/api/generate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 tool: toolTitle.innerText,
-                prompt: text
+                prompt: text,
+                userId: userId
             })
         });
 
         const data = await response.json();
         aiOutput.innerText = data.reply;
         loadHistory();
+        loadActivityHeatmap();
     } catch (error) {
-        aiOutput.innerText = "Could not connect to Java backend. Make sure BackendServer is running on port 8080.";
+        aiOutput.innerText = "Could not connect to Java backend. Make sure BackendServer is running.";
     }
 });
 
 async function loadHistory() {
     if (!historyList) return;
+    const user = getCurrentUser();
+    const query = user ? `?userId=${user.id}` : "";
     try {
-        const response = await fetch("http://localhost:8080/api/history");
+        const response = await fetch(`http://localhost:8080/api/history${query}`);
         const items = await response.json();
 
         if (!items.length) {
@@ -87,14 +102,18 @@ if (refreshBtn) {
 }
 
 loadHistory();
+
 async function loadActivityHeatmap() {
     const container = document.getElementById("activity-heatmap");
     const streakBadge = document.getElementById("streak-badge");
     if (!container) return;
 
+    const user = getCurrentUser();
+    const query = user ? `?userId=${user.id}` : "";
+
     let activityMap = {};
     try {
-        const res = await fetch("http://localhost:8080/api/activity");
+        const res = await fetch(`http://localhost:8080/api/activity${query}`);
         const data = await res.json();
         data.forEach(item => {
             activityMap[item.date] = item.count;
@@ -105,7 +124,7 @@ async function loadActivityHeatmap() {
 
     container.innerHTML = "";
     const today = new Date();
-    const totalDays = 182; // 26 weeks (6 months)
+    const totalDays = 182;
 
     for (let i = totalDays - 1; i >= 0; i--) {
         const d = new Date(today);
@@ -128,7 +147,6 @@ async function loadActivityHeatmap() {
         container.appendChild(box);
     }
 
-    // Calculate current consecutive day streak
     let streak = 0;
     const checkDate = new Date(today);
     while (true) {
@@ -141,7 +159,6 @@ async function loadActivityHeatmap() {
             streak++;
             checkDate.setDate(checkDate.getDate() - 1);
         } else {
-            // Allow streak to continue if today has 0 sessions yet but yesterday had activity
             if (streak === 0 && checkDate.toDateString() === today.toDateString()) {
                 checkDate.setDate(checkDate.getDate() - 1);
                 continue;
@@ -155,4 +172,100 @@ async function loadActivityHeatmap() {
     }
 }
 
-document.addEventListener("DOMContentLoaded", loadActivityHeatmap);
+let authMode = "login";
+
+function updateAuthUI() {
+    const user = getCurrentUser();
+    const authBox = document.getElementById("auth-box");
+    const profileBar = document.getElementById("profile-bar");
+    if (!authBox || !profileBar) return;
+
+    if (user) {
+        authBox.style.display = "none";
+        profileBar.style.display = "flex";
+        document.getElementById("profile-name").textContent = user.name;
+        document.getElementById("profile-email").textContent = user.email;
+        document.getElementById("profile-avatar").textContent = user.name.charAt(0).toUpperCase();
+    } else {
+        authBox.style.display = "block";
+        profileBar.style.display = "none";
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadActivityHeatmap();
+
+    const tabLogin = document.getElementById("tab-login");
+    const tabSignup = document.getElementById("tab-signup");
+    const nameInput = document.getElementById("auth-name");
+    const submitBtn = document.getElementById("auth-submit-btn");
+    const authForm = document.getElementById("auth-form");
+    const authMsg = document.getElementById("auth-message");
+    const logoutBtn = document.getElementById("logout-btn");
+
+    if (tabLogin && tabSignup) {
+        tabLogin.addEventListener("click", () => {
+            authMode = "login";
+            tabLogin.classList.add("active");
+            tabSignup.classList.remove("active");
+            nameInput.style.display = "none";
+            nameInput.required = false;
+            submitBtn.textContent = "Login";
+            authMsg.textContent = "";
+        });
+
+        tabSignup.addEventListener("click", () => {
+            authMode = "signup";
+            tabSignup.classList.add("active");
+            tabLogin.classList.remove("active");
+            nameInput.style.display = "block";
+            nameInput.required = true;
+            submitBtn.textContent = "Create Account";
+            authMsg.textContent = "";
+        });
+    }
+
+    if (authForm) {
+        authForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            authMsg.textContent = "";
+            const name = nameInput.value.trim();
+            const email = document.getElementById("auth-email").value.trim();
+            const password = document.getElementById("auth-password").value;
+
+            const endpoint = authMode === "signup" ? "/api/signup" : "/api/login";
+            const payload = authMode === "signup" ? { name, email, password } : { email, password };
+
+            try {
+                const res = await fetch(`http://localhost:8080${endpoint}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    authMsg.textContent = data.error || "Authentication failed.";
+                    return;
+                }
+                localStorage.setItem("studentUser", JSON.stringify(data));
+                authForm.reset();
+                updateAuthUI();
+                loadHistory();
+                loadActivityHeatmap();
+            } catch (err) {
+                authMsg.textContent = "Could not connect to Java backend.";
+            }
+        });
+    }
+
+    if (logoutBtn) {
+        logoutBtn.addEventListener("click", () => {
+            localStorage.removeItem("studentUser");
+            updateAuthUI();
+            loadHistory();
+            loadActivityHeatmap();
+        });
+    }
+
+    updateAuthUI();
+});

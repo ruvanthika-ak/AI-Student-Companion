@@ -3,6 +3,7 @@ package backend;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import java.security.MessageDigest;
 import java.io.*;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -38,6 +39,8 @@ public class BackendServer {
         server.createContext("/api/generate", BackendServer::handleGenerate);
         server.createContext("/api/history", BackendServer::handleHistory);
          server.createContext("/api/activity", new ActivityHandler());
+         server.createContext("/api/signup", new SignupHandler());
+         server.createContext("/api/login", new LoginHandler());
         server.setExecutor(null);
         System.out.println("Java Backend running on http://localhost:8080");
         server.start();
@@ -62,11 +65,12 @@ public class BackendServer {
         String requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
         String tool = extractJsonValue(requestBody, "tool");
         String userText = extractJsonValue(requestBody, "prompt");
-
+        String userIdStr = extractJsonValue(requestBody, "userId");
+        int userId = userIdStr.isEmpty() ? 0 : Integer.parseInt(userIdStr);
         String fullPrompt = buildRolePrompt(tool, userText);
         String aiReply = callGemini(fullPrompt);
 
-        saveToDatabase(tool, userText, aiReply);
+        saveToDatabase(userId, tool, userText, aiReply);
 
         String jsonResponse = "{\"reply\":\"" + escapeJson(aiReply) + "\"}";
         byte[] responseBytes = jsonResponse.getBytes(StandardCharsets.UTF_8);
@@ -89,11 +93,15 @@ public class BackendServer {
         }
 
         StringBuilder jsonArray = new StringBuilder("[");
-        String sql = "SELECT id, tool_name, user_prompt, ai_response, created_at FROM learning_history ORDER BY created_at DESC LIMIT 20";
+        int userId = parseUserIdFromQuery(exchange.getRequestURI().getQuery());
+       String sql = (userId > 0)
+    ? "SELECT id, tool_name, user_prompt, ai_response, created_at FROM learning_history WHERE user_id = ? ORDER BY created_at DESC LIMIT 10"
+    : "SELECT id, tool_name, user_prompt, ai_response, created_at FROM learning_history WHERE user_id IS NULL ORDER BY created_at DESC LIMIT 10";
 
-        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
-             PreparedStatement stmt = conn.prepareStatement(sql);
-             ResultSet rs = stmt.executeQuery()) {
+       try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+     PreparedStatement stmt = conn.prepareStatement(sql)) {
+    if (userId > 0) stmt.setInt(1, userId);
+    try (ResultSet rs = stmt.executeQuery()) {
 
             boolean first = true;
             while (rs.next()) {
@@ -107,6 +115,7 @@ public class BackendServer {
                     .append("\"created_at\":\"").append(escapeJson(rs.getString("created_at"))).append("\"")
                     .append("}");
             }
+    }
         } catch (SQLException e) {
             System.err.println("DB History Error: " + e.getMessage());
         }
@@ -120,14 +129,16 @@ public class BackendServer {
         }
     }
 
-    private static void saveToDatabase(String tool, String prompt, String reply) {
-        String sql = "INSERT INTO learning_history (tool_name, user_prompt, ai_response) VALUES (?, ?, ?)";
-        try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
-             PreparedStatement stmt = conn.prepareStatement(sql)) {
-            stmt.setString(1, tool);
-            stmt.setString(2, prompt);
-            stmt.setString(3, reply);
-            stmt.executeUpdate();
+   private static void saveToDatabase(int userId, String tool, String prompt, String reply) {
+    String sql = "INSERT INTO learning_history (user_id, tool_name, user_prompt, ai_response) VALUES (?, ?, ?, ?)";
+    try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+         PreparedStatement stmt = conn.prepareStatement(sql)) {
+        if (userId > 0) stmt.setInt(1, userId);
+        else stmt.setNull(1, java.sql.Types.INTEGER);
+        stmt.setString(2, tool);
+        stmt.setString(3, prompt);
+        stmt.setString(4, reply);
+        stmt.executeUpdate();
             System.out.println("Saved to MySQL learning_history (" + tool + ")");
         } catch (SQLException e) {
             System.err.println("DB Save Error: " + e.getMessage());
@@ -177,8 +188,8 @@ static class ActivityHandler implements HttpHandler {
              exchange.sendResponseHeaders(204, -1);
              return;
          }
-
-         String jsonResponse = fetchDailyActivity();
+        int userId = parseUserIdFromQuery(exchange.getRequestURI().getQuery());
+        String jsonResponse = fetchDailyActivity(userId);
          byte[] responseBytes = jsonResponse.getBytes(StandardCharsets.UTF_8);
          exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
          exchange.sendResponseHeaders(200, responseBytes.length);
@@ -188,13 +199,15 @@ static class ActivityHandler implements HttpHandler {
      }
  }
 
- private static String fetchDailyActivity() {
-     String sql = "SELECT DATE(created_at) AS study_date, COUNT(*) AS sessions " +
-                  "FROM learning_history GROUP BY DATE(created_at) ORDER BY study_date ASC";
+ private static String fetchDailyActivity(int userId) {
+    String sql = (userId > 0)
+    ? "SELECT DATE(created_at) AS study_date, COUNT(*) AS sessions FROM learning_history WHERE user_id = ? GROUP BY DATE(created_at) ORDER BY study_date ASC"
+    : "SELECT DATE(created_at) AS study_date, COUNT(*) AS sessions FROM learning_history WHERE user_id IS NULL GROUP BY DATE(created_at) ORDER BY study_date ASC";
      StringBuilder json = new StringBuilder("[");
-     try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
-          PreparedStatement stmt = conn.prepareStatement(sql);
-          ResultSet rs = stmt.executeQuery()) {
+    try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+     PreparedStatement stmt = conn.prepareStatement(sql)) {
+    if (userId > 0) stmt.setInt(1, userId);
+    try (ResultSet rs = stmt.executeQuery()) {
          boolean first = true;
          while (rs.next()) {
              if (!first) json.append(",");
@@ -204,11 +217,116 @@ static class ActivityHandler implements HttpHandler {
                  .append("\"count\":").append(rs.getInt("sessions"))
                  .append("}");
          }
+         }
      } catch (SQLException e) {
          System.err.println("MySQL Activity Fetch Error: " + e.getMessage());
      }
      json.append("]");
      return json.toString();
+ }
+ static class SignupHandler implements HttpHandler {
+     @Override
+     public void handle(HttpExchange exchange) throws IOException {
+         exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+         exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "POST, OPTIONS");
+         exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
+         if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+             exchange.sendResponseHeaders(204, -1);
+             return;
+         }
+         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+         String name = extractJsonValue(body, "name").trim();
+         String email = extractJsonValue(body, "email").trim().toLowerCase();
+         String password = extractJsonValue(body, "password");
+
+         String responseJson;
+         int statusCode = 200;
+         if (name.isEmpty() || email.isEmpty() || password.length() < 4) {
+             statusCode = 400;
+             responseJson = "{\"error\":\"Enter name, email, and a password (min 4 chars).\"}";
+         } else {
+             String sql = "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)";
+             try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+                  PreparedStatement stmt = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                 stmt.setString(1, name);
+                 stmt.setString(2, email);
+                 stmt.setString(3, hashPassword(password));
+                 stmt.executeUpdate();
+                 ResultSet keys = stmt.getGeneratedKeys();
+                 int newId = keys.next() ? keys.getInt(1) : 0;
+                 responseJson = "{\"id\":" + newId + ",\"name\":\"" + escapeJson(name) + "\",\"email\":\"" + escapeJson(email) + "\"}";
+             } catch (SQLException e) {
+                 statusCode = 400;
+                 responseJson = "{\"error\":\"Email already registered or database error.\"}";
+             }
+         }
+         byte[] bytes = responseJson.getBytes(StandardCharsets.UTF_8);
+         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
+         exchange.sendResponseHeaders(statusCode, bytes.length);
+         try (OutputStream os = exchange.getResponseBody()) { os.write(bytes); }
+     }
+ }
+
+ static class LoginHandler implements HttpHandler {
+     @Override
+     public void handle(HttpExchange exchange) throws IOException {
+         exchange.getResponseHeaders().add("Access-Control-Allow-Origin", "*");
+         exchange.getResponseHeaders().add("Access-Control-Allow-Methods", "POST, OPTIONS");
+         exchange.getResponseHeaders().add("Access-Control-Allow-Headers", "Content-Type");
+         if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+             exchange.sendResponseHeaders(204, -1);
+             return;
+         }
+         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+         String email = extractJsonValue(body, "email").trim().toLowerCase();
+         String password = extractJsonValue(body, "password");
+
+         String responseJson = "{\"error\":\"Invalid email or password.\"}";
+         int statusCode = 401;
+         String sql = "SELECT id, name, email FROM users WHERE email = ? AND password_hash = ?";
+         try (Connection conn = DriverManager.getConnection(DB_URL, DB_USER, DB_PASSWORD);
+              PreparedStatement stmt = conn.prepareStatement(sql)) {
+             stmt.setString(1, email);
+             stmt.setString(2, hashPassword(password));
+             ResultSet rs = stmt.executeQuery();
+             if (rs.next()) {
+                 statusCode = 200;
+                 responseJson = "{\"id\":" + rs.getInt("id") +
+                                ",\"name\":\"" + escapeJson(rs.getString("name")) + "\"" +
+                                ",\"email\":\"" + escapeJson(rs.getString("email")) + "\"}";
+             }
+         } catch (SQLException e) {
+             statusCode = 500;
+             responseJson = "{\"error\":\"Database login error.\"}";
+         }
+         byte[] bytes = responseJson.getBytes(StandardCharsets.UTF_8);
+         exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
+         exchange.sendResponseHeaders(statusCode, bytes.length);
+         try (OutputStream os = exchange.getResponseBody()) { os.write(bytes); }
+     }
+ }
+
+ private static String hashPassword(String password) {
+     try {
+         MessageDigest md = MessageDigest.getInstance("SHA-256");
+         byte[] hash = md.digest(password.getBytes(StandardCharsets.UTF_8));
+         StringBuilder hex = new StringBuilder();
+         for (byte b : hash) hex.append(String.format("%02x", b));
+         return hex.toString();
+     } catch (Exception e) {
+         throw new RuntimeException(e);
+     }
+ }
+
+ private static int parseUserIdFromQuery(String query) {
+     if (query == null) return 0;
+     for (String param : query.split("&")) {
+         if (param.startsWith("userId=")) {
+             try { return Integer.parseInt(param.substring(7)); }
+             catch (NumberFormatException ignored) {}
+         }
+     }
+     return 0;
  }
     private static String extractJsonValue(String json, String key) {
         String search = "\"" + key + "\":\"";
