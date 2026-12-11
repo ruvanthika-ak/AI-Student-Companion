@@ -42,7 +42,7 @@ document.getElementById("generate-btn").addEventListener("click", async () => {
     const userId = user ? String(user.id) : "";
 
     try {
-        const response = await fetch("https://ai-student-companion-api.onrender.com", {
+       const response = await fetch("https://ai-student-companion-api.onrender.com/api/generate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -66,7 +66,7 @@ async function loadHistory() {
     const user = getCurrentUser();
     const query = user ? `?userId=${user.id}` : "";
     try {
-        const response = await fetch(`https://ai-student-companion-api.onrender.com`);
+        const response = await fetch(`https://ai-student-companion-api.onrender.com/api/history${query}`);
         const items = await response.json();
 
         if (!items.length) {
@@ -113,7 +113,7 @@ async function loadActivityHeatmap() {
 
     let activityMap = {};
     try {
-        const res = await fetch(`https://ai-student-companion-api.onrender.com`);
+        const res = await fetch(`https://ai-student-companion-api.onrender.com/api/activity${query}`);
         const data = await res.json();
         data.forEach(item => {
             activityMap[item.date] = item.count;
@@ -237,7 +237,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const payload = authMode === "signup" ? { name, email, password } : { email, password };
 
             try {
-                const res = await fetch(`https://ai-student-companion-api.onrender.com`, {
+const res = await fetch(`https://ai-student-companion-api.onrender.com${endpoint}`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(payload)
