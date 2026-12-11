@@ -25,22 +25,32 @@ public class BackendServer {
         "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + API_KEY;
 
     private static Properties loadConfig() {
-        Properties prop = new Properties();
-        try (InputStream input = new FileInputStream("backend/config.properties")) {
-            prop.load(input);
-            return prop;
-        } catch (IOException e) {
-            throw new RuntimeException("Missing backend/config.properties file!", e);
-        }
+    Properties props = new Properties();
+    if (System.getenv("GEMINI_API_KEY") != null) {
+        props.setProperty("GEMINI_API_KEY", System.getenv("GEMINI_API_KEY"));
+        props.setProperty("DB_URL", System.getenv("DB_URL"));
+        props.setProperty("DB_USER", System.getenv("DB_USER"));
+        props.setProperty("DB_PASSWORD", System.getenv("DB_PASSWORD"));
+        return props;
     }
+    try (java.io.FileInputStream fis = new java.io.FileInputStream("backend/config.properties")) {
+        props.load(fis);
+    } catch (IOException e) {
+        throw new RuntimeException("Missing backend/config.properties or environment variables", e);
+    }
+    return props;
+}
+
 
     public static void main(String[] args) throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
+       String portEnv = System.getenv("PORT");
+        int port = (portEnv != null && !portEnv.isEmpty()) ? Integer.parseInt(portEnv) : 8080;
+        HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         server.createContext("/api/generate", BackendServer::handleGenerate);
         server.createContext("/api/history", BackendServer::handleHistory);
          server.createContext("/api/activity", new ActivityHandler());
          server.createContext("/api/signup", new SignupHandler());
-         server.createContext("/api/login", new LoginHandler());
+       System.out.println("Java Backend running on port " + port);
         server.setExecutor(null);
         System.out.println("Java Backend running on http://localhost:8080");
         server.start();
